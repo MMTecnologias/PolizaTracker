@@ -3544,6 +3544,12 @@ def normalize_rfc_value(value: str) -> str:
     if not value:
         return None
     value = re.sub(r'[^A-Z0-9]', '', value.upper())
+    # AXA imprime "R.F.C.: IACR700913HP9 YSA770670100" (RFC y póliza en la
+    # misma línea): si lo capturado es más largo que un RFC y empieza con uno
+    # válido, se descarta lo que sobra.
+    rfc_prefix = re.match(r'[A-Z&Ñ]{3,4}\d{6}[A-Z0-9]{3}', value or '')
+    if rfc_prefix and len(value) > len(rfc_prefix.group(0)) + 2:
+        value = rfc_prefix.group(0)
     return value or None
 
 
@@ -4515,6 +4521,16 @@ def extract_policy_number_value(text: str) -> str:
         r'(?im)\bP[oó]liza\s*:\s*([A-Z]\d\s*\d{6,10})\b',
         r'(?im)\bP[oó]liza\s*:\s*([A-Z]{1,5}\d{5,}[A-Z0-9/-]*)\b',
     ]
+    # Carátula AXA: "R.F.C.: IACR700913HP9 YSA770670100". El OCR a veces parte
+    # el número ("YSA7706701 00") y se perdía el final; se toman todas las
+    # apariciones, se pegan los dígitos sueltos y se elige la más completa.
+    axa_rfc_poliza = []
+    for m in re.finditer(
+            r'R\.?F\.?C\.?\s*:\s*[A-Z&Ñ]{3,4}\d{6}[A-Z0-9]{3}\s+([A-Z]{2,5}\d{5,}(?:[ ]\d{1,3})?)\b', text):
+        axa_rfc_poliza.append(re.sub(r'\s+', '', m.group(1)))
+    if axa_rfc_poliza:
+        return max(axa_rfc_poliza, key=len)
+
     for pattern in patterns:
         match = re.search(pattern, text)
         if match:
@@ -4712,14 +4728,19 @@ def extract_customer_name_value(text: str) -> str:
         # en Banorte GMM eso daba el nombre "DEL".
         r'(?is)Datos del contratante.{0,400}?\bNombre(?!\s+(?:del\s+(?:asegurado|beneficiario|agente)|y\s+clave))\s*[:|]?\s*([^\n]+(?:\n[^\n]+){0,2})',
         r'(?is)Datos del asegurado y/o propietario.*?Asegurado\s*:\s*([^\n]+(?:\n[^\n]+){0,2})',
+        # Mapfre Autos: bloque "CONTRATANTE" seguido de "NOMBRE: APELLIDOS, NOMBRES"
+        # (a veces con una línea suelta "a" de icono entre ambos). Debe ir antes
+        # de los patrones de "Asegurado:", que en esa carátula atrapaban el
+        # texto "Estimado Asegurado: Si usted realiza el pago de su póliza...".
+        r'(?m)^\s*CONTRATANTE\s*\n(?:\s*[a-zA-Z]\s*\n)?\s*NOMBRE\s*:\s*([^\n]+)',
         # Negative lookbehind evita que "...Grupo Asegurado:" (etiqueta de tipo
         # de grupo, no de nombre) dispare este patrón como si fuera el campo
         # "Asegurado:" real.
-        r'(?is)(?<!Grupo )\bAsegurado\s*:\s*(?:\d{6,}\s+)?([^\n]+(?:\n[^\n]+){0,1})',
+        r'(?is)(?<!Grupo )(?<!Estimado )\bAsegurado\s*:\s*(?:\d{6,}\s+)?([^\n]+(?:\n[^\n]+){0,1})',
         r'(?is)\bPropietario/?\s*:\s*([^\n]+(?:\n[^\n]+){0,1})',
         r'(?is)Raz[oó]n social\s*[:|]?\s*([^\n]+(?:\n[^\n]+){0,1})',
         r'(?is)\bContratante\s*:\s*([^\n]+(?:\n[^\n]+){0,2})',
-        r'(?is)(?<!Grupo )\bAsegurado\s*:\s*([^\n]+(?:\n[^\n]+){0,2})',
+        r'(?is)(?<!Grupo )(?<!Estimado )\bAsegurado\s*:\s*([^\n]+(?:\n[^\n]+){0,2})',
     ]
     stop_pattern = re.compile(
         r'\b(?:R\.?F\.?C\.?|C\.?P\.?|Domicilio|Ciudad|Fecha|Moneda|Forma de pago|Paquete|Clave interna del agente|Inciso|Endoso|Tipo de endoso|Vigencia|Sucursal|Tel[eé]fono|No\.?\s*de\s*cliente|Propietario'
@@ -4753,6 +4774,14 @@ def extract_customer_name_value(text: str) -> str:
 
         candidate = sanitize_name_candidate(" ".join(collected))
         if candidate and not _es_nombre_vacio(candidate):
+            # Mapfre Autos imprime "APELLIDOS, NOMBRES"; el catálogo de
+            # clientes usa "NOMBRES APELLIDOS". Solo personas (no razones
+            # sociales con coma tipo "EMPRESA, S.A. DE C.V.").
+            if pattern.startswith(r'(?m)^\s*CONTRATANTE') and candidate.count(',') == 1:
+                apellidos, nombres = [x.strip() for x in candidate.split(',')]
+                if apellidos and nombres and not re.search(
+                        r'\bS\.?\s*A\.?\b|\bS\.?\s*DE\s*R\.?\s*L\b|\bC\.?\s*V\.?\b|\bA\.?\s*C\.?\b', candidate, re.I):
+                    candidate = f"{nombres} {apellidos}"
             return candidate
 
     # Último recurso (solo si ninguna etiqueta anterior dio un nombre):
@@ -4829,6 +4858,13 @@ def reconcile_policy_number_with_source(extracted_policy, filename=None, file_co
         source = re.sub(r'\.pdf$', '', source, flags=re.I)
         for token in re.split(r'[^A-Za-z0-9]+', source):
             token = token.upper()
+            # El OCR perdió el final del número ("YSA7706701" en vez de
+            # "YSA770670100"): si el archivo trae el mismo número completo, gana.
+            if (len(extracted_compact) >= 8
+                    and 1 <= len(token) - len(extracted_compact) <= 3
+                    and token.startswith(extracted_compact)
+                    and re.search(r'[A-Z]', token) and re.search(r'\d', token)):
+                return token
             if (len(token) == len(extracted_compact)
                     and token != extracted_compact
                     and re.search(r'\d', token)
@@ -5825,7 +5861,40 @@ def score_policy_ramo_candidates(text: str) -> dict:
     return scores
 
 
+def es_axa_danos_comercio(text: str) -> bool:
+    """AXA Daños, plan Protege / Comercio (multirriesgo para negocios). Sus
+    condiciones generales listan "gastos médicos" como cobertura/exclusión y
+    antes se confundía con un seguro de Gastos Médicos."""
+    return bool(re.search(
+        r'AXA\s+Da[ñn]os|PLAN\s*PROTEGE|PROTEGE\s*/\s*COMERCIO', text[:4000], re.I))
+
+
+def extract_axa_danos_observations(text: str) -> str:
+    """Resumen de los datos propios de la carátula AXA Daños (comercio)."""
+    lines = []
+    plan = re.search(r'\*AXA\(\*\d+\)\s*([^\n]+)', text)
+    if plan:
+        plan_txt = re.sub(r'^PLAN(?=\S)', 'PLAN ', sanitize_text_value(plan.group(1)) or '')
+        lines.append(f"Plan: {plan_txt}")
+    anterior = re.search(r'P[oó]liza\s+Anterior\s*[:|]?\s*\n?\s*([A-Z]{2,5}\d{5,}[A-Z0-9]*)', text, re.I)
+    if not anterior:
+        # El OCR deja el número anterior junto al nombre del agente
+        # ("Nombre del Agente: GUILLERMO GARDUÑO GALI YSA770670000").
+        anterior = re.search(r'Nombre\s+del\s+Agente\s*:[^\n]*?\b([A-Z]{2,5}\d{6,}[A-Z0-9]*)\b', text, re.I)
+    if anterior:
+        lines.append(f"Póliza anterior: {anterior.group(1).upper()}")
+    empleados = re.search(r'No\.?\s*de\s*Empleados\s*:\s*(\d+)', text, re.I)
+    if empleados:
+        lines.append(f"No. de empleados: {empleados.group(1)}")
+    cotizacion = re.search(r'No\.?\s*de\s*Cotizaci[oó]n\s*[:|]?\s*\n?\s*([A-Z0-9]{5,})', text, re.I)
+    if cotizacion:
+        lines.append(f"No. de cotización: {cotizacion.group(1)}")
+    return "\n".join(lines) or None
+
+
 def detect_policy_ramo(text: str) -> str:
+    if es_axa_danos_comercio(text):
+        return "DAÑOS"
     explicit_ramo = extract_value_after_label(
         text,
         [r'\bRamo\b', r'Tipo de seguro', r'Producto'],
@@ -5960,9 +6029,13 @@ def build_rule_based_hints(text: str) -> dict:
     )
     hints["subramo"] = hints["descripcion"]
     hints["ramo"] = detect_policy_ramo(text)
+    if hints["ramo"] == "DAÑOS" and es_axa_danos_comercio(text):
+        hints["subramo"] = "PYME"
 
+    # Solo en el encabezado: las condiciones generales de otros ramos (p.ej.
+    # AXA Daños) mencionan "gastos médicos" en listas de coberturas/exclusiones.
     ramo_match = re.search(
-        r'(Gastos M[ée]dicos(?: Mayores)?(?: Individual / Familiar)?)', text, re.I)
+        r'(Gastos M[ée]dicos(?: Mayores)?(?: Individual / Familiar)?)', text[:3000], re.I)
     if ramo_match and not hints["ramo"]:
         ramo = sanitize_text_value(ramo_match.group(1))
         hints["ramo"] = "Gastos Médicos"
@@ -7173,6 +7246,8 @@ def call_ollama_model(text_content: str, schema: dict) -> dict:
             )
         if not observaciones_value and ramo_compact == "RESPCIVIL":
             observaciones_value = extract_rc_general_observations(text_content)
+        if not observaciones_value and ramo_compact in {"DANOS", "DAÑOS"} and es_axa_danos_comercio(text_content):
+            observaciones_value = extract_axa_danos_observations(text_content)
 
         normalized = {
             "numero_de_poliza": merged_json.get("numero_de_poliza") or merged_json.get("numero_poliza") or merged_json.get("poliza"),
