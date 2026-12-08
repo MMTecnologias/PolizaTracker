@@ -18,6 +18,7 @@ import uuid
 from werkzeug.utils import secure_filename
 from app.utils.document_storage import get_carpeta_endoso
 from app.utils.pdf_extract import extract_real_pdf
+from app.utils.xml_upload import normalizar_xml
 
 
 @endosos_route.route('/get_receipts', methods=['POST'])
@@ -617,8 +618,8 @@ def upload_factura():
     if xml_file and xml_file.filename:
         if not xml_file.filename.lower().endswith('.xml'):
             return jsonify({'error': True, 'msg': 'La factura en XML debe ser un archivo .xml'})
-        xml_content = xml_file.read()
-        if not xml_content.lstrip().startswith(b'<'):
+        xml_content = normalizar_xml(xml_file.read())
+        if xml_content is None:
             return jsonify({'error': True, 'msg': 'El archivo XML no es válido'})
         if len(xml_content) > 10 * 1024 * 1024:
             return jsonify({'error': True, 'msg': 'El XML es demasiado grande. Máximo 10MB.'})

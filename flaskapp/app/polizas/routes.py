@@ -26,6 +26,7 @@ from sqlalchemy.orm import aliased
 from app.models import export_to_csv, export_to_pdf
 from app.utils.document_storage import get_carpeta_documento, get_carpeta_endoso
 from app.utils.pdf_extract import extract_real_pdf
+from app.utils.xml_upload import normalizar_xml
 from app.utils.chubb_avisos import (
     leer_avisos, validar_avisos, resumen_avisos, pdf_de_aviso, AvisoChubbError)
 
@@ -2452,8 +2453,8 @@ def upload_receipt_complemento():
     if xml_file and xml_file.filename:
         if not xml_file.filename.lower().endswith('.xml'):
             return jsonify({'error': True, 'msg': 'El complemento en XML debe ser un archivo .xml'})
-        xml_content = xml_file.read()
-        if not xml_content.lstrip().startswith(b'<'):
+        xml_content = normalizar_xml(xml_file.read())
+        if xml_content is None:
             return jsonify({'error': True, 'msg': 'El archivo XML no es válido'})
         if len(xml_content) > 10 * 1024 * 1024:
             return jsonify({'error': True, 'msg': 'El XML es demasiado grande. Máximo 10MB.'})
@@ -7917,8 +7918,8 @@ def upload_policy_factura():
     if xml_file and xml_file.filename:
         if not xml_file.filename.lower().endswith('.xml'):
             return jsonify({'error': True, 'msg': 'La factura en XML debe ser un archivo .xml'})
-        xml_content = xml_file.read()
-        if not xml_content.lstrip().startswith(b'<'):
+        xml_content = normalizar_xml(xml_file.read())
+        if xml_content is None:
             return jsonify({'error': True, 'msg': 'El archivo XML no es válido'})
         if len(xml_content) > 10 * 1024 * 1024:
             return jsonify({'error': True, 'msg': 'El XML es demasiado grande. Máximo 10MB.'})
