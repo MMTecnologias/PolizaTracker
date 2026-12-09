@@ -5321,6 +5321,16 @@ def extract_vehicle_serial_value(text: str) -> str:
     # etiqueta de campo; si aparece antes que la etiqueta real del vehículo,
     # gana por ser la primera coincidencia. La quitamos también.
     text = re.sub(r'\bpertenece\s+a\s+una\s+serie\b', ' ', text, flags=re.I)
+    # Si junto a la etiqueta viene un VIN completo (17 caracteres, sin I/O/Q),
+    # ese es el número de serie. Evita confundirlo con la palabra "SERIE" que
+    # forma parte del nombre del modelo ("BMW SERIE X4 M40IA...", "SERIE 3"),
+    # que aparece antes que la etiqueta real y daba valores como "M40IA".
+    vin_match = re.search(
+        r'(?i)(?:No\.?\s*de\s*serie|N[uú]mero\s*de\s*serie|\bSerie\s*/\s*VIN|\bSerie|\bVIN)\s*[:|]?\s*([A-HJ-NPR-Z0-9]{17})\b',
+        text
+    )
+    if vin_match:
+        return vin_match.group(1).upper()
     return extract_vehicle_value(text, [
         r'No\.?\s*de\s*serie',
         r'N[uú]mero\s*de\s*serie',
@@ -6053,7 +6063,10 @@ def build_rule_based_hints(text: str) -> dict:
             hints["subramo"] = "FLOTILLA"
         elif re.search(r'\bMOTOCICLETAS?\b|\bMOTOS?\b', text[:8000], re.I):
             hints["subramo"] = "MOTOCICLETA"
-        elif re.search(r'\bCAMION(?:ES)?\b', header):
+        elif re.search(r'\bCAMION(?:ES)?\b', re.sub(r'AUTOM[OÓ]VILES\s+Y\s+CAMIONES', ' ', header)):
+            # El título "PAQUETE SOBRE AUTOMÓVILES Y CAMIONES RESIDENTES" es el
+            # nombre del producto de la aseguradora (cubre autos y camiones) y
+            # no indica que esta unidad sea un camión: se ignora esa frase.
             hints["subramo"] = "CAMION IND"
         else:
             hints["subramo"] = "AUTO IND"
