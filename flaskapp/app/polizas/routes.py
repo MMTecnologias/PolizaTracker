@@ -5697,6 +5697,47 @@ def format_life_coverage_observations(coverages: list) -> str:
     return "\n".join(lines)
 
 
+def depurar_vehicle_records(records: list) -> list:
+    """Quita basura de OCR de los registros de vehículo (textos largos de
+    cláusulas, registros sin serie/motor/placas cuando otro sí los tiene)."""
+    limpios = []
+    for rec in records or []:
+        nuevo = {}
+        for campo, valor in rec.items():
+            valor = sanitize_text_value(valor)
+            if not valor:
+                continue
+            valor = re.split(r'\s+(?:Forma de pago|Datos adicionales|Emisi[oó]n)\b', valor, 1, flags=re.I)[0].strip()
+            if campo == "servicio":
+                m_serv = re.match(r'(Particular|P[úu]blico|Federal|Carga)\b', valor, re.I)
+                valor = m_serv.group(1) if m_serv else valor
+            if campo == "no_ocupantes":
+                m_ocu = re.match(r'(\d{1,3})\b', valor)
+                valor = m_ocu.group(1) if m_ocu else valor
+            if campo in {"vehiculo", "uso", "servicio", "no_ocupantes", "carga"} and len(valor) > 60:
+                continue
+            if campo in {"marca", "modelo", "motor", "placas", "numero_serie"} and len(valor) > 40:
+                continue
+            if valor:
+                nuevo[campo] = valor
+        if nuevo:
+            limpios.append(nuevo)
+    con_id = [r for r in limpios if r.get("numero_serie") or r.get("motor") or r.get("placas")]
+    if con_id:
+        limpios = con_id
+    else:
+        limpios = [r for r in limpios if r.get("marca") or r.get("modelo")]
+    unicos, vistos = [], set()
+    for r in limpios:
+        huella = (r.get("numero_serie") or r.get("motor") or r.get("placas")
+                  or "|".join(str(v) for v in r.values())).upper()
+        if huella in vistos:
+            continue
+        vistos.add(huella)
+        unicos.append(r)
+    return unicos
+
+
 def format_vehicle_observations(vehicle_records: list) -> str:
     if not vehicle_records:
         return ""
@@ -7267,6 +7308,9 @@ def call_ollama_model(text_content: str, schema: dict) -> dict:
                     model_vehicle_records,
                     [fallback_vehicle_record] if fallback_vehicle_record else []
                 )
+
+        if ramo_normalized == "Autos":
+            vehicle_records = depurar_vehicle_records(vehicle_records)
 
         normalized_serie = serie_value if ramo_normalized == "Autos" else ""
 
