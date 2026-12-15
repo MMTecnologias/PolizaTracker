@@ -4275,6 +4275,7 @@ def extract_prima_total_value(text: str, prima_neta: str = None, derecho_poliza:
         r'Prima anual total',
         r'Prima total anual',
         r'Prima total',
+        r'Precio total',
         r'Total a pagar',
         r'Importe total',
         r'Prima al cobro',
@@ -6026,6 +6027,13 @@ def build_rule_based_hints(text: str) -> dict:
         if token in header_upper or normalize_ascii_upper(token) in header_compact:
             hints["aseguradora"] = insurer
             break
+    # Una póliza AXA menciona a Chubb en la nota de "RC en el extranjero":
+    # si AXA aparece antes que Chubb en el encabezado, gana AXA.
+    if hints.get("aseguradora") == "Chubb":
+        _ax = re.search(r'\bAXA\b', header_upper)
+        _ch = header_upper.find("CHUBB")
+        if _ax and (_ch < 0 or _ax.start() < _ch):
+            hints["aseguradora"] = "AXA"
     if not hints.get("aseguradora"):
         for token, insurer in insurer_map.items():
             if token in upper_text or normalize_ascii_upper(token) in compact_text:
@@ -6211,6 +6219,20 @@ def build_rule_based_hints(text: str) -> dict:
         derecho_poliza=hints["derecho_poliza"]
     )
     hints["gastos_expedicion"] = hints["derecho_poliza"]
+    # AXA (OCR): si la prima neta quedó truncada, se reconstruye con
+    # Precio Total - financiamiento - gastos - IVA.
+    try:
+        _tot = to_float_amount(hints.get("prima_total"))
+        _fin = to_float_amount(extract_money_amount_near_label(text, [r'Tasa de financiamiento']))
+        _gas = to_float_amount(hints.get("derecho_poliza"))
+        _iva = to_float_amount(extract_money_amount_near_label(text, [r'I\.?V\.?A\.?', r'V\.A\.']))
+        _net = to_float_amount(hints.get("prima_neta"))
+        if _tot and _fin is not None and _gas is not None and _iva and _net:
+            calc = round(_tot - _fin - _gas - _iva, 2)
+            if calc > 0 and abs(calc - _net) > 0.02 and abs(calc - _net) < 1:
+                hints["prima_neta"] = f"{calc:.2f}"
+    except Exception:
+        pass
     hints = sanitize_premium_fields(text, hints)
 
     normalized_hints = {key: sanitize_text_value(
