@@ -5468,7 +5468,9 @@ def merge_vehicle_records(*record_groups) -> list:
                 record.get("placas") or
                 " ".join(str(v) for v in record.values() if v)
             )
-            fingerprint = normalize_ascii_upper(fingerprint_source)
+            # normalize_ascii_upper descarta los dígitos: una serie solo
+            # numérica (p. ej. 1142224734) quedaba vacía y el registro se perdía.
+            fingerprint = re.sub(r'[^A-Z0-9]', '', str(fingerprint_source or '').upper())
             if not fingerprint or fingerprint in seen:
                 continue
             merged.append(record)
