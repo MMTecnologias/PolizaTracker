@@ -2855,6 +2855,7 @@ JSON_SCHEMA = {
 DEFAULT_POLICY_VENDEDOR = "GUILLERMO GARDUÑO"
 DEFAULT_POLICY_AGENT = "GUILLERMO GARDUÑO GALI"
 ALLOWED_POLICY_LOG_STAGES = {
+    "vehiculos",
     "pdf_extract",
     "pdf_extract_error",
     "pdf_ocr",
