@@ -7310,7 +7310,15 @@ def call_ollama_model(text_content: str, schema: dict) -> dict:
                 )
 
         if ramo_normalized == "Autos":
+            _antes_depurar = list(vehicle_records)
             vehicle_records = depurar_vehicle_records(vehicle_records)
+            log_policy_event(
+                "vehiculos",
+                "registros de vehículo antes/después de depurar",
+                extraction_id=extraction_id,
+                antes=str(_antes_depurar)[:1500],
+                despues=str(vehicle_records)[:1500]
+            )
 
         normalized_serie = serie_value if ramo_normalized == "Autos" else ""
 
